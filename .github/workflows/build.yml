@@ -20,12 +20,23 @@ jobs:
       - name: Run DSP tests
         run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Verify VST3 artifact exists
+      - name: Verify VST3 bundle is a valid x64 Windows DLL
         shell: pwsh
         run: |
-          $vst = Get-ChildItem -Path build -Recurse -Filter *.vst3 -Directory | Select-Object -First 1
-          if (-not $vst) { Write-Error "VST3 não gerado"; exit 1 }
-          Write-Host "VST3 gerado em: $($vst.FullName)"
+          $ErrorActionPreference = 'Stop'
+          $bundle = Get-ChildItem -Path build -Recurse -Filter "Mix Bus Processor.vst3" -Directory | Select-Object -First 1
+          if (-not $bundle) { throw "Bundle 'Mix Bus Processor.vst3' nao foi gerado" }
+          $dll = Join-Path $bundle.FullName "Contents\x86_64-win\Mix Bus Processor.vst3"
+          if (-not (Test-Path -LiteralPath $dll)) { throw "DLL nao encontrada em: $dll" }
+          $size = (Get-Item -LiteralPath $dll).Length
+          if ($size -lt 102400) { throw "DLL suspeitamente pequena: $size bytes" }
+          $bytes = [System.IO.File]::ReadAllBytes($dll)
+          if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) { throw "Arquivo nao tem cabecalho MZ (nao e executavel Windows)" }
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+          if ([BitConverter]::ToUInt32($bytes, $peOffset) -ne 0x00004550) { throw "Assinatura PE invalida" }
+          $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          if ($machine -ne 0x8664) { throw "Arquitetura nao e x64 (machine=0x$($machine.ToString('X4')))" }
+          Write-Host "OK: $dll ($size bytes, PE x64 valido)"
 
       - name: Upload VST3
         uses: actions/upload-artifact@v4
